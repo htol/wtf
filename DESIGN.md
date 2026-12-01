@@ -90,11 +90,10 @@ Three ASR engines behind one seam (`asr::Transcriber`):
   horizontally, initial position 20% from bottom, draggable, remembers
   position; shows signal level, language, status.
 - Languages: multilingual models, manual selection + `auto` mode
-  (whisper language detection). Switch via tray menu and a global
-  "cycle languages" hotkey through the same portal.
-- Errors / cancellation: Esc cancels a stuck transcription; failures raise a
-  desktop notification (portal) + red indicator flash; history stores only
-  successful transcriptions.
+  (whisper language detection). Switch via a global "cycle languages"
+  hotkey through the same portal.
+- Errors: failures raise a desktop notification (portal) + red indicator
+  flash; history stores only successful transcriptions.
 - Speech-to-English translation (`task=translate`): not in MVP.
 
 ## Models
@@ -117,7 +116,7 @@ Three ASR engines behind one seam (`asr::Transcriber`):
 
 ## Launch / install
 
-- systemd user unit (`assets/wtf.service`), installed by `make install` to
+- systemd user unit (`assets/app-wtf.service`), installed by `make install` to
   `~/.config/systemd/user/`, enabled by `make enable`.
 - Makefile-driven (no ad-hoc scripts). No bundling (no AppImage/deb);
   binary goes to `~/.local/bin`.
