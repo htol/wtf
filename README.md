@@ -1,8 +1,65 @@
-# wtf - local voice-to-text dictation (Tauri 2 + whisper.cpp + GigaAM)
+# wtf — local voice dictation for Linux and macOS
 
-## Decisions
+Press a hotkey, speak, press it again: the transcript is pasted into whichever
+app has focus. Speech recognition runs on your own CPU or GPU; audio never
+leaves the machine; the network is used only to download models.
 
-See `DESIGN.md` for the full decision record.
+Rust + Tauri 2, Svelte 5 UI. Design decisions, trade-offs and measurements are
+in [DESIGN.md](DESIGN.md).
+
+## Features
+
+- **Three engines**, chosen in Settings:
+  - [whisper.cpp](https://github.com/ggml-org/whisper.cpp): all languages with
+    auto-detect; GPU via Vulkan on Linux, Metal on macOS.
+  - [GigaAM v3](https://github.com/salute-developers/GigaAM): Russian only, on
+    the CPU via ONNX Runtime; long recordings are split with Silero VAD.
+  - [Qwen3-ASR](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF) 0.6B / 1.7B: multilingual
+    with language detection, run in a local `llama-server` on the GPU or CPU.
+- **Global hotkeys**: toggle recording, cycle the dictation language.
+- **Paste anywhere**: clipboard + simulated Ctrl+V (Cmd+V on macOS); on Linux
+  the previous clipboard content is restored.
+- **Recording overlay** with input level, language and status; on Wayland it
+  never takes keyboard focus from the app you dictate into.
+- **History** of transcriptions (SQLite; audio is not stored), **prompts** for
+  whisper, model downloads with a checksum-based update check, input and GPU
+  device selection.
+
+## Supported platforms
+
+- **Linux, Wayland**: KDE Plasma 6 (hotkeys bound in the system dialog);
+  Hyprland (see the notes below). Needs xdg-desktop-portal, `wl-clipboard`,
+  `ydotool` with `ydotoold` running, and `gtk-layer-shell`.
+- **macOS**: built as an app bundle; asks for Microphone and Accessibility
+  permissions.
+
+## Install
+
+No prebuilt packages: build from source. Requires Rust, Node.js and cmake, plus
+the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/); the
+Linux build uses Vulkan for whisper, so it also needs the Vulkan headers and
+`glslc`.
+
+```sh
+git clone https://github.com/htol/wtf && cd wtf
+make install   # Linux: ~/.local/bin/wtf + systemd user unit; macOS: ~/Applications/wtf.app
+make enable    # start now and at every login
+```
+
+On first launch, open Settings (tray icon, "Open wtf"), download a model, and
+bind the hotkey: Plasma shows its shortcut dialog, on macOS the default is
+Option+`. Platform details follow below.
+
+## Status
+
+Personal tool; the primary target is KDE Plasma 6 on Wayland. No prebuilt
+packages or releases. On X11 the overlay is a plain window, not a layer surface.
+
+## License
+
+[MIT](LICENSE)
+
+---
 
 ## Development
 
