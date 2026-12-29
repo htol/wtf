@@ -37,7 +37,7 @@
 			lastAction = `no speech detected at ${new Date().toLocaleTimeString()}`;
 		});
 		const unlistenGigaamSuggest = listen('gigaam-suggest', () => {
-			lastAction = 'tip: download the GigaAM model in Settings for Russian dictation';
+			lastAction = 'GigaAM model is not installed, using Whisper: download it in Settings';
 		});
 		return () => {
 			unlistenShortcut.then((u) => u());

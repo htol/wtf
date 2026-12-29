@@ -18,7 +18,7 @@ pub struct NamedPrompt {
 pub enum Engine {
 	#[default]
 	Whisper,
-	/// Russian only: `language` is ignored.
+	/// Russian and English, told apart by the model: `language` is ignored.
 	Gigaam,
 	Qwen,
 }

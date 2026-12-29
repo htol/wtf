@@ -2,7 +2,7 @@
 //! paste into the focused app -> history (DESIGN.md "Pipeline").
 //!
 //! Engine routing (DESIGN.md, "Engines") follows the `engine` setting.
-//! GigaAM is Russian only and ignores the language; without its model it
+//! GigaAM knows Russian and English and ignores the language; without its model it
 //! falls back to whisper with a one-time download suggestion. Qwen3-ASR
 //! without a model fails like whisper does (settings window opens).
 //!
@@ -22,7 +22,7 @@ pub struct Dictation {
 	recorder: Mutex<Option<audio::Recorder>>,
 	/// Whisper slot: Transcriber::Whisper, keyed by ggml model path.
 	whisper: Mutex<Option<(PathBuf, asr::Transcriber)>>,
-	/// GigaAM slot: Transcriber::GigaAm, keyed by onnx model path.
+	/// GigaAM slot: Transcriber::GigaAm, keyed by model dir.
 	gigaam: Mutex<Option<(PathBuf, asr::Transcriber)>>,
 	/// Qwen3-ASR slot: Transcriber::Qwen, keyed by model dir.
 	qwen: Mutex<Option<(PathBuf, asr::Transcriber)>>,
@@ -337,16 +337,13 @@ fn transcribe_and_paste(app: &tauri::AppHandle, samples: &[f32]) -> Result<(), S
 	let (text, lang) = match settings.engine {
 		settings::Engine::Gigaam => {
 			match models::resolve_gigaam(settings.gigaam_model_id.as_deref()) {
-				Some(model) => (
-					transcribe_gigaam_cached(app, &model, samples)?,
-					"ru".to_string(),
-				),
+				Some(model) => transcribe_gigaam_cached(app, &model, samples)?,
 				None => {
-					// No GigaAM model: whisper handles Russian, and the user gets
-					// one nudge per session towards the better engine.
+					// No GigaAM model: whisper steps in, and the user gets one
+					// nudge per session to download it.
 					suggest_gigaam_download(app);
 					let model = require_whisper_model(app)?;
-					transcribe_whisper_cached(app, &model, samples, Some("ru"), prompt)?
+					transcribe_whisper_cached(app, &model, samples, language, prompt)?
 				}
 			}
 		}
@@ -393,10 +390,10 @@ fn no_model(app: &tauri::AppHandle, message: &str) -> String {
 }
 
 const GIGAAM_SUGGESTION: &str =
-	"Russian dictation can use the GigaAM engine - download it in Settings, Model section.";
+	"The GigaAM model is not installed, using Whisper - download it in Settings, GigaAM.";
 
-/// One-time-per-session desktop notification: Russian dictation could use
-/// the GigaAM engine (DESIGN.md "Engines"). Fire-and-forget: portal
+/// One-time-per-session desktop notification: the GigaAM engine is selected
+/// but has no model (DESIGN.md "Engines"). Fire-and-forget: portal
 /// notification failures only cost the suggestion.
 fn suggest_gigaam_download(app: &tauri::AppHandle) {
 	let state = app.state::<Dictation>();
@@ -559,16 +556,15 @@ fn transcribe_gigaam_cached(
 	app: &tauri::AppHandle,
 	model: &std::path::Path,
 	samples: &[f32],
-) -> Result<String, String> {
+) -> Result<(String, String), String> {
 	let state = app.state::<Dictation>();
 	let mut cached = state.gigaam.lock().unwrap();
 	load_gigaam(&mut cached, model)?;
-	let (text, _lang) = cached
+	cached
 		.as_mut()
 		.expect("transcriber was just stored")
 		.1
-		.transcribe(samples, Some("ru"), None)?;
-	Ok(text)
+		.transcribe(samples, None, None)
 }
 
 fn transcribe_qwen_cached(

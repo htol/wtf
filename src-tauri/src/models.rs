@@ -193,39 +193,58 @@ async fn download_span(
 	Ok(downloaded)
 }
 
-// --- GigaAM (Russian engine; see DESIGN.md "Engines") ---
+// --- GigaAM (Russian + English engine; see DESIGN.md "Engines") ---
 
-/// Pinned-revision base URL for the GigaAM catalog downloads.
-const GIGAAM_HF_BASE: &str =
-	"https://huggingface.co/istupakov/gigaam-v3-onnx/resolve/322c3b29492673eb7d0b434bfa9dfb8653e34d02";
+const GIGAAM_REPO: &str = "istupakov/gigaam-v4-onnx";
 
-/// Vocab shared by both GigaAM catalog entries.
-pub const GIGAAM_VOCAB_FILE: &str = "v3_e2e_ctc_vocab.txt";
+/// Pinned revision of `GIGAAM_REPO`, for downloads and the update check.
+const GIGAAM_REVISION: &str = "8dc5855a691fb7f77081a46bf74c33980647c137";
 
-/// A GigaAM catalog entry.
+/// Vocab shared by both GigaAM catalog entries (each keeps its own copy).
+const GIGAAM_VOCAB_FILE: &str = "v4_rnnt_e2e_vocab.txt";
+
+/// A GigaAM catalog entry, stored in its own subdir (named by `id`) of
+/// `gigaam_dir()`.
 pub struct GigaamChoice {
 	pub id: &'static str,
-	pub file: &'static str,
+	encoder: &'static str,
+	decoder: &'static str,
+	joint: &'static str,
 	/// One-line UI description.
 	pub note: &'static str,
-	/// Download size on huggingface (shown before install).
+	/// Download size of all files on huggingface (shown before install, and
+	/// the progress total).
 	pub approx_bytes: u64,
+}
+
+impl GigaamChoice {
+	/// The encoder comes last: it is nearly all of the download.
+	fn files(&self) -> [&'static str; 4] {
+		[GIGAAM_VOCAB_FILE, self.decoder, self.joint, self.encoder]
+	}
+
+	fn installed(&self) -> bool {
+		let dir = gigaam_dir().join(self.id);
+		self.files().iter().all(|file| dir.join(file).is_file())
+	}
 }
 
 pub const GIGAAM_CHOICES: &[GigaamChoice] = &[
 	GigaamChoice {
-		id: "gigaam-v3-e2e-ctc",
-		file: "v3_e2e_ctc.onnx",
-		// fp32 measured faster than int8 on this machine (QLinearConv
-		// overhead) — spike branch `spike/gigaam`.
-		note: "fp32 — recommended: fastest on CPU",
-		approx_bytes: 885_950_079,
+		id: "gigaam-v4-e2e-rnnt",
+		encoder: "v4_rnnt_encoder.onnx",
+		decoder: "v4_rnnt_e2e_decoder.onnx",
+		joint: "v4_rnnt_e2e_joint.onnx",
+		note: "fp32 — recommended: most accurate",
+		approx_bytes: 950_531_491,
 	},
 	GigaamChoice {
-		id: "gigaam-v3-e2e-ctc-int8",
-		file: "v3_e2e_ctc.int8.onnx",
-		note: "int8 — compact",
-		approx_bytes: 224_893_347,
+		id: "gigaam-v4-e2e-rnnt-int8",
+		encoder: "v4_rnnt_encoder.int8.onnx",
+		decoder: "v4_rnnt_e2e_decoder.int8.onnx",
+		joint: "v4_rnnt_e2e_joint.int8.onnx",
+		note: "int8 — compact, slightly faster",
+		approx_bytes: 252_558_256,
 	},
 ];
 
@@ -234,24 +253,39 @@ pub fn gigaam_dir() -> PathBuf {
 	app_id::models_dir().join("gigaam")
 }
 
-/// Resolves the GigaAM model file: the chosen id when installed, else the
-/// most recent `.onnx` download, else None (engine not available).
+/// Resolves the GigaAM model dir: the chosen id when installed, else the
+/// most recently downloaded entry, else None (engine not available).
 pub fn resolve_gigaam(model_id: Option<&str>) -> Option<PathBuf> {
-	let dir = gigaam_dir();
-	if let Some(id) = model_id {
-		if let Some(choice) = GIGAAM_CHOICES.iter().find(|c| c.id == id) {
-			let path = dir.join(choice.file);
-			if path.is_file() {
-				return Some(path);
-			}
-		}
-	}
-	std::fs::read_dir(&dir)
-		.ok()?
-		.filter_map(|e| e.ok())
-		.filter(|e| e.path().extension().is_some_and(|x| x == "onnx"))
-		.max_by_key(|e| e.metadata().ok().and_then(|m| m.modified().ok()))
-		.map(|e| e.path())
+	GIGAAM_CHOICES
+		.iter()
+		.filter(|c| Some(c.id) == model_id)
+		.find(|c| c.installed())
+		.or_else(|| {
+			GIGAAM_CHOICES.iter().filter(|c| c.installed()).max_by_key(|c| {
+				let encoder = gigaam_dir().join(c.id).join(c.encoder);
+				encoder.metadata().ok().and_then(|m| m.modified().ok())
+			})
+		})
+		.map(|c| gigaam_dir().join(c.id))
+}
+
+/// Paths of one GigaAM entry's files.
+pub struct GigaamFiles {
+	pub encoder: PathBuf,
+	pub decoder: PathBuf,
+	pub joint: PathBuf,
+	pub vocab: PathBuf,
+}
+
+/// The files of the catalog entry stored in `dir`.
+pub fn gigaam_files(dir: &std::path::Path) -> Option<GigaamFiles> {
+	let choice = GIGAAM_CHOICES.iter().find(|c| dir.file_name().is_some_and(|name| name == c.id))?;
+	Some(GigaamFiles {
+		encoder: dir.join(choice.encoder),
+		decoder: dir.join(choice.decoder),
+		joint: dir.join(choice.joint),
+		vocab: dir.join(GIGAAM_VOCAB_FILE),
+	})
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -269,25 +303,28 @@ pub struct GigaamModelInfo {
 
 #[tauri::command]
 pub fn list_gigaam_models(gigaam_model_id: Option<String>) -> Vec<GigaamModelInfo> {
-	let dir = gigaam_dir();
 	let active = resolve_gigaam(gigaam_model_id.as_deref());
 	GIGAAM_CHOICES
 		.iter()
 		.map(|choice| {
-			let path = dir.join(choice.file);
-			let installed = path.is_file();
-			let size_bytes = installed
-				.then(|| std::fs::metadata(&path).ok())
-				.flatten()
-				.map(|m| m.len());
+			let dir = gigaam_dir().join(choice.id);
+			let installed = choice.installed();
+			let size_bytes = installed.then(|| {
+				choice
+					.files()
+					.iter()
+					.filter_map(|file| std::fs::metadata(dir.join(file)).ok())
+					.map(|m| m.len())
+					.sum()
+			});
 			GigaamModelInfo {
 				id: choice.id,
-				file: choice.file,
+				file: choice.id,
 				note: choice.note,
 				installed,
 				size_bytes,
 				approx_bytes: choice.approx_bytes,
-				active: active.as_deref() == Some(path.as_path()),
+				active: active.as_deref() == Some(dir.as_path()),
 			}
 		})
 		.collect()
@@ -299,25 +336,20 @@ pub async fn download_gigaam_model(app: tauri::AppHandle, model_id: String) -> R
 		.iter()
 		.find(|c| c.id == model_id)
 		.ok_or_else(|| format!("unknown gigaam model: {model_id}"))?;
-	let dir = gigaam_dir();
+	let dir = gigaam_dir().join(choice.id);
 	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-	// The vocab is shared by both entries and tiny (2 KB): fetch silently
-	// when missing.
-	let vocab = dir.join(GIGAAM_VOCAB_FILE);
-	if !vocab.is_file() {
-		download_file(&format!("{GIGAAM_HF_BASE}/{GIGAAM_VOCAB_FILE}"), &vocab).await?;
+	let mut offset = 0;
+	for (i, file) in choice.files().iter().enumerate() {
+		let url = format!("https://huggingface.co/{GIGAAM_REPO}/resolve/{GIGAAM_REVISION}/{file}");
+		let last = i + 1 == choice.files().len();
+		offset +=
+			download_span(&app, choice.id, &url, &dir, file, offset, Some(choice.approx_bytes), last)
+				.await?;
 	}
-	download_with_progress(
-		&app,
-		choice.id,
-		&format!("{GIGAAM_HF_BASE}/{}", choice.file),
-		&dir,
-		choice.file,
-	)
-	.await
+	Ok(())
 }
 
-/// Small file download without progress events (vocab, llama.cpp archive).
+/// Small file download without progress events (llama.cpp archive).
 async fn download_file(url: &str, dest: &std::path::Path) -> Result<(), String> {
 	let response = reqwest::get(url)
 		.await
@@ -328,30 +360,18 @@ async fn download_file(url: &str, dest: &std::path::Path) -> Result<(), String> 
 	tokio::fs::write(dest, &bytes).await.map_err(|e| format!("write failed: {e}"))
 }
 
-/// Removes a downloaded GigaAM model (and the shared vocab when no model
-/// remains). Drops the cached GigaAM engine so deleted weights leave memory.
+/// Removes a downloaded GigaAM model dir and drops the cached engine so
+/// deleted weights leave memory. Managed dirs only: names come from
+/// GIGAAM_CHOICES.
 #[tauri::command]
 pub fn delete_gigaam_model(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
 	let choice = GIGAAM_CHOICES
 		.iter()
 		.find(|c| c.id == model_id)
 		.ok_or_else(|| format!("unknown gigaam model: {model_id}"))?;
-	let dir = gigaam_dir();
-	let path = dir.join(choice.file);
-	if path.is_file() {
-		std::fs::remove_file(&path).map_err(|e| format!("cannot delete {}: {e}", path.display()))?;
-	}
-	let _ = std::fs::remove_file(dir.join(format!("{}.part", choice.file)));
-	let models_left = std::fs::read_dir(&dir)
-		.map(|entries| {
-			entries
-				.filter_map(|e| e.ok())
-				.filter(|e| e.path().extension().is_some_and(|x| x == "onnx"))
-				.count()
-		})
-		.unwrap_or(0);
-	if models_left == 0 {
-		let _ = std::fs::remove_file(dir.join(GIGAAM_VOCAB_FILE));
+	let dir = gigaam_dir().join(choice.id);
+	if dir.is_dir() {
+		std::fs::remove_dir_all(&dir).map_err(|e| format!("cannot delete {}: {e}", dir.display()))?;
 	}
 	crate::pipeline::unload_gigaam(&app);
 	Ok(())
@@ -616,13 +636,6 @@ pub fn open_models_dir() -> Result<(), String> {
 /// sha256 of the file content.
 const HF_TREE: &str = "https://huggingface.co/api/models/ggerganov/whisper.cpp/tree/main";
 
-/// Tree API of the GigaAM catalog, at the same pinned revision as
-/// `GIGAAM_HF_BASE` above (keep the two in sync). The revision is immutable,
-/// so a mismatch means the local file predates the current pin or is
-/// corrupt.
-const GIGAAM_HF_TREE: &str =
-	"https://huggingface.co/api/models/istupakov/gigaam-v3-onnx/tree/322c3b29492673eb7d0b434bfa9dfb8653e34d02";
-
 /// HF tree-API entry, reduced to the fields the update check needs.
 #[derive(serde::Deserialize)]
 struct TreeEntry {
@@ -694,7 +707,9 @@ pub struct UpdateStatus {
 #[tauri::command]
 pub async fn check_model_updates() -> Result<Vec<UpdateStatus>, String> {
 	let whisper = fetch_upstream_hashes(HF_TREE).await?;
-	let gigaam = fetch_upstream_hashes(GIGAAM_HF_TREE).await?;
+	let gigaam_tree =
+		format!("https://huggingface.co/api/models/{GIGAAM_REPO}/tree/{GIGAAM_REVISION}");
+	let gigaam = fetch_upstream_hashes(&gigaam_tree).await?;
 	// (id, file, path, upstream sha256; None = no upstream entry)
 	let mut jobs: Vec<(&'static str, &'static str, PathBuf, Option<String>)> = Vec::new();
 	for &(id, file) in MODEL_CHOICES {
@@ -703,14 +718,18 @@ pub async fn check_model_updates() -> Result<Vec<UpdateStatus>, String> {
 			jobs.push((id, file, path, whisper.get(file).cloned()));
 		}
 	}
+	// One job per file of an installed GigaAM or Qwen3-ASR entry, all under
+	// the entry's id; their verdicts are merged below. The GigaAM vocab is
+	// not an LFS file, so upstream lists no hash for it.
 	for choice in GIGAAM_CHOICES {
-		let path = gigaam_dir().join(choice.file);
-		if path.is_file() {
-			jobs.push((choice.id, choice.file, path, gigaam.get(choice.file).cloned()));
+		if !choice.installed() {
+			continue;
+		}
+		let dir = gigaam_dir().join(choice.id);
+		for file in [choice.encoder, choice.decoder, choice.joint] {
+			jobs.push((choice.id, choice.id, dir.join(file), gigaam.get(file).cloned()));
 		}
 	}
-	// One job per file of an installed Qwen3-ASR entry, all under the
-	// entry's id; their verdicts are merged below.
 	for choice in QWEN_CHOICES {
 		let dir = qwen_dir().join(choice.id);
 		if !choice.installed() {

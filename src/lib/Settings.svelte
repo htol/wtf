@@ -461,7 +461,7 @@
 					<label>
 						Language
 						{#if settings.engine === 'gigaam'}
-							<select disabled><option>RU</option></select>
+							<select disabled><option>RU + EN</option></select>
 						{:else}
 							<select bind:value={settings.language}>
 								{#each LANGUAGES as lang (lang.value)}
@@ -625,8 +625,9 @@
 			{:else if subTab === 'gigaam'}
 				<section>
 					<p class="hint">
-						Russian only, CPU-only; the language setting is ignored. Without a
-						downloaded model the GigaAM engine falls back to Whisper.
+						Russian and English, mixed freely; English technical terms come
+						out in Latin script. CPU-only; the language setting is ignored.
+						Without a downloaded model the GigaAM engine falls back to Whisper.
 					</p>
 					{@render modelCards('gigaam')}
 				</section>

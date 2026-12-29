@@ -29,23 +29,32 @@ Wayland. Stack: Rust, Tauri 2, whisper.cpp (whisper-rs), Svelte 5 + Vite, Nord.
 Three ASR engines behind one seam (`asr::Transcriber`):
 
 - Routing: the `engine` setting (Whisper / GigaAM / Qwen3-ASR), separate
-  from the language. GigaAM is Russian only and ignores the language;
+  from the language. GigaAM knows Russian and English and ignores the language;
   without its model -> whisper + a one-time-per-session desktop
   notification suggesting the download. Qwen3-ASR without a model fails
   and opens Settings, like whisper. (Before Qwen3-ASR the language
   selector doubled as the engine switch with two Russian rows; settings
   files from then are migrated on load.)
-- GigaAM model: `gigaam-v3-e2e-ctc` from HF `istupakov/gigaam-v3-onnx`,
-  revision pinned in code (`models::GIGAAM_HF_BASE`). Catalog: fp32
-  (recommended — measured faster than int8 on CPU) and int8 (compact).
-  Stored under `~/.local/share/wtf/models/gigaam/`.
+- GigaAM model: `gigaam-v4-e2e-rnnt` from HF `istupakov/gigaam-v4-onnx`,
+  revision pinned in code (`models::GIGAAM_REVISION`). Catalog: fp32
+  (recommended) and int8 (compact). One directory per entry under
+  `~/.local/share/wtf/models/gigaam/` (encoder, decoder, joint, vocab).
+- Why v4 RNN-T: Russian dictation full of English technical terms. Share of
+  terms written correctly in Latin script, 14 synthesized phrases in 3
+  voices: v4 RNN-T fp32 77%, int8 75%, v4 CTC 61% (mixes both alphabets
+  inside a word), v3 CTC 7%; whisper large-v3 35-82% depending on whether
+  its prompt lists the terms; Qwen3-ASR 1.7B 29%, 42% with a vocabulary.
+  GigaAM takes no vocabulary or prompt.
 - GigaAM internals (`gigaam.rs`): vendored log-mel preprocessor graph (from
-  the onnx-asr wheel, MIT) run as-is via `ort`; CTC greedy decode
-  (argmax per 40 ms frame, drop blank, collapse repeats; verified
-  byte-identical to `onnx_asr.recognize` on the official sample).
-- Long recordings (GigaAM path only; its segment limit is ~25 s): split
-  with Silero VAD (`vad.rs`; vendored, MIT) into speech islands, each
-  capped at 20 s. Whisper and Qwen3-ASR take a recording whole.
+  the onnx-asr wheel, MIT; v4 needs its own, v3's differs) run as-is via
+  `ort`; RNN-T greedy decode over the e2e head (fp32 verified identical to
+  `onnx_asr.recognize`; int8 depends on the onnxruntime build). The model
+  reports no language: History gets "ru" for any Cyrillic in the
+  transcript, else "en".
+- Long recordings (GigaAM path only): above 30 s split with Silero VAD
+  (`vad.rs`; vendored, MIT) into speech islands, each capped at 30 s, the
+  fragment length of GigaAM's own long-form pipeline. Whisper and Qwen3-ASR
+  take a recording whole.
 - Qwen3-ASR model: Q8_0 GGUF of the 0.6B and 1.7B models from HF
   `ggml-org/Qwen3-ASR-{0.6B,1.7B}-GGUF`, revisions pinned in code
   (`models::QWEN_CHOICES`). One directory per entry under

@@ -147,8 +147,8 @@ impl Transcriber {
 		match self {
 			#[cfg(feature = "asr")]
 			Self::Whisper(whisper) => whisper.transcribe(samples, language, initial_prompt),
-			// The GigaAM path is Russian by construction (pipeline routing).
-			Self::GigaAm(gigaam) => Ok((gigaam.transcribe(samples)?, "ru".into())),
+			// No language hint: the model tells Russian and English apart itself.
+			Self::GigaAm(gigaam) => gigaam.transcribe(samples),
 			Self::Qwen(qwen) => qwen.transcribe(
 				samples,
 				match language {
