@@ -5977,7 +5977,6 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "ashpd",
- "base64 0.22.1",
  "cpal",
  "dirs",
  "futures-util",

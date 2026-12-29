@@ -50,8 +50,6 @@ ash = { version = "0.38.0", features = ["loaded"], optional = true }
 # would silently pull 2.0.0 finals with a different API. Default features
 # include `download-binaries` (prebuilt libonnxruntime fetched at build time).
 ort = "=2.0.0-rc.13"
-# Qwen3-ASR engine: recordings go to llama-server as base64 WAV.
-base64 = "0.22"
 
 # Global shortcuts and the notification go through xdg-desktop-portal.
 [target.'cfg(target_os = "linux")'.dependencies]
