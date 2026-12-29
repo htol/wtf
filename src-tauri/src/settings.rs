@@ -12,6 +12,15 @@ pub struct NamedPrompt {
 	pub text: String,
 }
 
+/// A word the engines get wrong (see pipeline::apply_replacements).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Replacement {
+	/// The correct spelling, pasted as is.
+	pub word: String,
+	/// What the engines write instead, comma-separated.
+	pub heard: String,
+}
+
 /// Which ASR engine transcribes (see pipeline.rs for the routing).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -55,6 +64,8 @@ pub struct Settings {
 	/// Named initial prompts; `active_prompt` names the one in use (None = off).
 	pub prompts: Vec<NamedPrompt>,
 	pub active_prompt: Option<String>,
+	/// Corrections applied to every engine's transcript.
+	pub replacements: Vec<Replacement>,
 	/// Overlay position as fractions of the screen (x, y).
 	pub overlay_x: f64,
 	pub overlay_y: f64,
@@ -101,6 +112,7 @@ impl Default for Settings {
 					.into(),
 			}],
 			active_prompt: None,
+			replacements: Vec::new(),
 			overlay_x: 0.5,
 			// DESIGN.md: initial indicator position = 20% from bottom.
 			overlay_y: 0.8,

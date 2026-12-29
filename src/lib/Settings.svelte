@@ -4,6 +4,12 @@
 	import { onMount } from 'svelte';
 	import { releaseSaveBar, saveBar } from './saveState';
 
+	// A word the engines get wrong; `heard` is comma-separated.
+	interface Replacement {
+		word: string;
+		heard: string;
+	}
+
 	interface Settings {
 		engine: Engine;
 		language: string;
@@ -22,6 +28,7 @@
 		start_hidden: boolean;
 		preload_model: boolean;
 		input_device: string | null;
+		replacements: Replacement[];
 		// macOS only: on Linux the desktop portal owns the bindings and the
 		// backend sends no such fields.
 		record_shortcut?: string;
@@ -89,7 +96,7 @@
 		{ value: 'ru', label: 'RU' }
 	];
 
-	type SubTab = 'general' | 'whisper' | 'gigaam' | 'qwen' | 'shortcuts';
+	type SubTab = 'general' | 'replacements' | 'whisper' | 'gigaam' | 'qwen' | 'shortcuts';
 
 	let subTab = $state<SubTab>('general');
 	let settings = $state<Settings | null>(null);
@@ -129,6 +136,7 @@
 			settings.start_hidden,
 			settings.preload_model,
 			settings.input_device,
+			settings.replacements,
 			settings.record_shortcut,
 			settings.cycle_language_shortcut
 		]);
@@ -182,6 +190,7 @@
 		current.start_hidden = settings.start_hidden;
 		current.preload_model = settings.preload_model;
 		current.input_device = settings.input_device;
+		current.replacements = settings.replacements;
 		current.record_shortcut = settings.record_shortcut;
 		current.cycle_language_shortcut = settings.cycle_language_shortcut;
 		await invoke('set_settings', { settings: current });
@@ -429,6 +438,13 @@
 			<button type="button" class:active={subTab === 'general'} onclick={() => (subTab = 'general')}>
 				General
 			</button>
+			<button
+				type="button"
+				class:active={subTab === 'replacements'}
+				onclick={() => (subTab = 'replacements')}
+			>
+				Replacements
+			</button>
 			<button type="button" class:active={subTab === 'whisper'} onclick={() => (subTab = 'whisper')}>
 				Whisper
 			</button>
@@ -543,6 +559,37 @@
 						Frees the weights of all engines from GPU/system memory; they reload on the
 						next dictation. Switching models unloads automatically.
 					</p>
+				</section>
+			{:else if subTab === 'replacements'}
+				<section>
+					<p class="hint">
+						Words the engines get wrong. Each variant on the right, separated by
+						commas, is replaced with the word on the left: whole words only, in any
+						letter case, for every engine. Copy the variants from History.
+					</p>
+					{#each settings.replacements as replacement, i (i)}
+						<div class="row replacement">
+							<input type="text" placeholder="chezmoi" bind:value={replacement.word} />
+							<span class="muted">←</span>
+							<input type="text" placeholder="чез мои, chez moi" bind:value={replacement.heard} />
+							<button
+								type="button"
+								class="icon danger"
+								title="Remove"
+								onclick={() => settings!.replacements.splice(i, 1)}
+							>
+								✕
+							</button>
+						</div>
+					{/each}
+					<div class="row">
+						<button
+							type="button"
+							onclick={() => settings!.replacements.push({ word: '', heard: '' })}
+						>
+							+ Add word
+						</button>
+					</div>
 				</section>
 			{:else if subTab === 'whisper'}
 				<section>
@@ -811,6 +858,15 @@
 		align-items: center;
 		gap: 10px;
 		max-width: 560px;
+	}
+
+	.replacement > input:first-child {
+		flex: 0 0 150px;
+		width: 150px;
+	}
+
+	.replacement > input {
+		min-width: 0;
 	}
 
 	.row > select {

@@ -357,6 +357,7 @@ fn transcribe_and_paste(app: &tauri::AppHandle, samples: &[f32]) -> Result<(), S
 			transcribe_whisper_cached(app, &model, samples, language, prompt)?
 		}
 	};
+	let text = apply_replacements(&text, &settings.replacements);
 	// History is written before pasting: a paste failure must not lose the
 	// transcript. Its error is deferred so a history failure does not block
 	// the paste either.
@@ -368,6 +369,55 @@ fn transcribe_and_paste(app: &tauri::AppHandle, samples: &[f32]) -> Result<(), S
 	inject::paste(&text)?;
 	history?;
 	Ok(())
+}
+
+/// Replaces what the engines mishear with the user's spelling: whole words
+/// only, in any letter case, the longest matching variant first. Entries
+/// without a word are half-filled rows and are skipped.
+fn apply_replacements(text: &str, replacements: &[settings::Replacement]) -> String {
+	let mut variants: Vec<(Vec<char>, &str)> = replacements
+		.iter()
+		.filter(|r| !r.word.trim().is_empty())
+		.flat_map(|r| r.heard.split(',').map(move |heard| (heard, r.word.trim())))
+		.map(|(heard, word)| {
+			let heard = heard.split_whitespace().collect::<Vec<_>>().join(" ");
+			(heard.chars().collect(), word)
+		})
+		.filter(|(heard, _): &(Vec<char>, _)| !heard.is_empty())
+		.collect();
+	variants.sort_by_key(|(heard, _)| std::cmp::Reverse(heard.len()));
+
+	let chars: Vec<char> = text.chars().collect();
+	let mut out = String::with_capacity(text.len());
+	let mut at = 0;
+	while at < chars.len() {
+		match variants.iter().find(|(heard, _)| matches_word(&chars, at, heard)) {
+			Some((heard, word)) => {
+				out.push_str(word);
+				at += heard.len();
+			}
+			None => {
+				out.push(chars[at]);
+				at += 1;
+			}
+		}
+	}
+	out
+}
+
+/// Whether `heard` stands in `text` at `at` as whole words. A space and a
+/// hyphen are the same: engines write compounds either way.
+fn matches_word(text: &[char], at: usize, heard: &[char]) -> bool {
+	let gap = |c: char| c.is_whitespace() || c == '-';
+	let same = |a: char, b: char| (gap(a) && gap(b)) || a.to_lowercase().eq(b.to_lowercase());
+	let inside_word = |a: Option<&char>, b: Option<&char>| {
+		a.is_some_and(|c| c.is_alphanumeric()) && b.is_some_and(|c| c.is_alphanumeric())
+	};
+	let end = at + heard.len();
+	end <= text.len()
+		&& text[at..end].iter().zip(heard).all(|(&a, &b)| same(a, b))
+		&& !inside_word(at.checked_sub(1).and_then(|i| text.get(i)), heard.first())
+		&& !inside_word(heard.last(), text.get(end))
 }
 
 /// Resolves the whisper model or opens the settings window on the model
@@ -581,4 +631,47 @@ fn transcribe_qwen_cached(
 		.expect("transcriber was just stored")
 		.1
 		.transcribe(samples, language, None)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn apply(text: &str, entries: &[(&str, &str)]) -> String {
+		let replacements: Vec<settings::Replacement> = entries
+			.iter()
+			.map(|&(word, heard)| settings::Replacement { word: word.into(), heard: heard.into() })
+			.collect();
+		apply_replacements(text, &replacements)
+	}
+
+	const CHEZMOI: (&str, &str) = ("chezmoi", "чез мои, shemois,Shemua , chez moi");
+
+	#[test]
+	fn every_variant_is_replaced_in_any_case() {
+		assert_eq!(apply("Чез мои. Shemois. Shemua.", &[CHEZMOI]), "chezmoi. chezmoi. chezmoi.");
+		assert_eq!(apply("Поправь в ЧЕЗ-МОИ, потом пуш.", &[CHEZMOI]), "Поправь в chezmoi, потом пуш.");
+	}
+
+	#[test]
+	fn parts_of_other_words_stay() {
+		let entry = [("commit", "комит")];
+		assert_eq!(apply("Комитет, закомитил, комит.", &entry), "Комитет, закомитил, commit.");
+	}
+
+	#[test]
+	fn words_split_by_punctuation_do_not_match() {
+		assert_eq!(apply("Через чез. Мои файлы.", &[CHEZMOI]), "Через чез. Мои файлы.");
+	}
+
+	#[test]
+	fn the_longest_variant_wins_and_output_is_not_rescanned() {
+		let entries = [("push", "пуш"), ("commit push", "комит пуш"), ("пуш", "push")];
+		assert_eq!(apply("Комит пуш и пуш.", &entries), "commit push и push.");
+	}
+
+	#[test]
+	fn half_filled_rows_change_nothing() {
+		assert_eq!(apply("Комит, пуш.", &[("", "комит"), ("push", " , ")]), "Комит, пуш.");
+	}
 }

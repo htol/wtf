@@ -22,6 +22,8 @@ in [DESIGN.md](DESIGN.md).
   the previous clipboard content is restored.
 - **Recording overlay** with input level, language and status; on Wayland it
   never takes keyboard focus from the app you dictate into.
+- **Replacements**: your own spelling for words the engines get wrong, applied
+  to every transcript.
 - **History** of transcriptions (SQLite; audio is not stored), **prompts** for
   whisper, model downloads with a checksum-based update check, input and GPU
   device selection.

@@ -87,6 +87,12 @@ Three ASR engines behind one seam (`asr::Transcriber`):
   engine switch); `unload_model` drops everything.
 - Prompts: GigaAM and Qwen3-ASR ignore `initial_prompt`; the Prompts tab
   carries a static banner saying prompts apply to whisper only.
+- Replacements (`pipeline::apply_replacements`, setting `replacements`): a
+  word and the variants engines write for it, swapped in the transcript
+  before history and paste. Covers names no engine knows (`chezmoi`),
+  including on GigaAM, which takes no vocabulary. Exact whole-word variants
+  rather than fuzzy matching: one word came out as "Чез мои", "Shemois" and
+  "Shemua", too far apart for a distance threshold that spares real words.
 - CPU only for GigaAM — final: GPU rejected (CPU latency already sits
   below the dictation perceptibility threshold; a GPU session would only
   add resident VRAM and an `ort` `rocm`/`webgpu` build). `ort` is pinned
