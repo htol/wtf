@@ -9,14 +9,12 @@ in [DESIGN.md](DESIGN.md).
 
 ## Features
 
-- **Three engines**, chosen in Settings:
+- **Two engines**, chosen in Settings:
   - [whisper.cpp](https://github.com/ggml-org/whisper.cpp): all languages with
     auto-detect; GPU via Vulkan on Linux, Metal on macOS.
   - [GigaAM v4](https://github.com/salute-developers/GigaAM): Russian and
     English, mixed freely (English terms come out in Latin script), on the CPU
     via ONNX Runtime; long recordings are split with Silero VAD.
-  - [Qwen3-ASR](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF) 0.6B / 1.7B: multilingual
-    with language detection, run in a local `llama-server` on the GPU or CPU.
 - **Global hotkeys**: toggle recording, cycle the dictation language.
 - **Paste anywhere**: clipboard + simulated Ctrl+V (Cmd+V on macOS); on Linux
   the previous clipboard content is restored.
@@ -83,20 +81,14 @@ The engine is picked in Settings, General. Whisper handles auto-detect and all
 languages. GigaAM v4 (`ort`/ONNX Runtime, CPU) handles Russian and English,
 also mixed within a phrase; its model files live in
 `~/.local/share/wtf/models/gigaam/`, and the mel preprocessor and Silero VAD
-graphs are vendored in `src-tauri/assets/` (MIT). Qwen3-ASR (0.6B or 1.7B, Q8
-GGUF) is multilingual with language detection and runs on a GPU or the CPU in
-a `llama-server` child process; its model files live in
-`~/.local/share/wtf/models/qwen/`, and the app downloads a pinned llama.cpp
-Vulkan build into `~/.local/share/wtf/llama/` with the first model. The first
-build downloads a prebuilt libonnxruntime (cargo feature `download-binaries`
-of `ort`).
+graphs are vendored in `src-tauri/assets/` (MIT). The first build
+downloads a prebuilt libonnxruntime (cargo feature `download-binaries` of
+`ort`).
 
 ## Runtime dependencies
 
 - `wl-copy`, `wl-paste` (clipboard injection)
 - `ydotool` + running `ydotoold` (simulated Ctrl+V)
-- `tar` and a Vulkan driver (Qwen3-ASR engine: unpacking and running the
-  llama.cpp build)
 - xdg-desktop-portal (GlobalShortcuts, notifications) — stock KDE Plasma 6
   (Hyprland: see "Wayland notes, Hyprland"; `xdg-desktop-portal-hyprland`).
   The systemd unit is named `app-wtf.service` and `wtf.desktop` is installed:
@@ -138,8 +130,6 @@ Building needs `cmake` (whisper.cpp): `brew install cmake`.
   login agent (run `make enable` again afterwards).
 - `make dev` runs unbundled: the permissions then belong to the terminal
   that started it. Unlike on Linux, it runs whisper on the GPU (Metal).
-- Qwen3-ASR downloads the pinned llama.cpp Metal build instead of the
-  Vulkan one.
 
 ## Wayland notes
 

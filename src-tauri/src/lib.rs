@@ -21,7 +21,6 @@ mod inject;
 mod inject;
 mod models;
 mod pipeline;
-mod qwen;
 mod settings;
 mod tray;
 mod vad;
@@ -148,14 +147,10 @@ pub fn run() {
 			models::list_gigaam_models,
 			models::download_gigaam_model,
 			models::delete_gigaam_model,
-			models::list_qwen_models,
-			models::download_qwen_model,
-			models::delete_qwen_model,
 			models::check_model_updates,
 			inject::copy_to_clipboard,
 			audio::list_input_devices,
 			asr::list_gpu_devices,
-			qwen::list_qwen_devices,
 			hotkey::rebind_shortcuts,
 			pipeline::unload_model,
 			pipeline::overlay_is_layer,

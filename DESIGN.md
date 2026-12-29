@@ -20,21 +20,20 @@ Wayland. Stack: Rust, Tauri 2, whisper.cpp (whisper-rs), Svelte 5 + Vite, Nord.
 |----------|--------|-------|
 | Hotkey   | xdg-desktop-portal GlobalShortcuts via `ashpd` (feature `global_shortcuts`) | Plasma 6 native binding dialog; press-to-toggle |
 | Capture  | `cpal` in-process, default input device | resample to 16 kHz mono f32; risk: pipewire-alsa default routing — smoke test early |
-| ASR      | whisper (`whisper-rs`) + GigaAM (`ort`/ONNX Runtime) + Qwen3-ASR (`llama-server` child process), see "Engines" | whisper: features `cuda` + `vulkan` both enabled; runtime device pick via `WhisperContextParameters::gpu_device` (verified: whisper.cpp enumerates all registered GPU backends, whisper-rs passes the field through). GigaAM: CPU EP only. Qwen3-ASR: Vulkan or CPU, own settings (`qwen_use_gpu`, `qwen_gpu_device` as a llama.cpp device name — its order need not match whisper's indices) |
+| ASR      | whisper (`whisper-rs`) + GigaAM (`ort`/ONNX Runtime), see "Engines" | whisper: features `cuda` + `vulkan` both enabled; runtime device pick via `WhisperContextParameters::gpu_device` (verified: whisper.cpp enumerates all registered GPU backends, whisper-rs passes the field through). GigaAM: CPU EP only. |
 | Paste    | clipboard + simulated Ctrl+V (`wl-copy`/`wl-paste` + `ydotool`), restore previous clipboard | works everywhere Ctrl+V works |
 | History  | SQLite (`rusqlite`, bundled), text + language + timestamp, kept forever | audio not stored |
 
 ## Engines
 
-Three ASR engines behind one seam (`asr::Transcriber`):
+Two ASR engines behind one seam (`asr::Transcriber`):
 
-- Routing: the `engine` setting (Whisper / GigaAM / Qwen3-ASR), separate
+- Routing: the `engine` setting (Whisper / GigaAM), separate
   from the language. GigaAM knows Russian and English and ignores the language;
   without its model -> whisper + a one-time-per-session desktop
-  notification suggesting the download. Qwen3-ASR without a model fails
-  and opens Settings, like whisper. (Before Qwen3-ASR the language
-  selector doubled as the engine switch with two Russian rows; settings
-  files from then are migrated on load.)
+  notification suggesting the download. (Before the `engine`
+  setting the language selector doubled as the engine switch with two
+  Russian rows; settings files from then are migrated on load.)
 - GigaAM model: `gigaam-v4-e2e-rnnt` from HF `istupakov/gigaam-v4-onnx`,
   revision pinned in code (`models::GIGAAM_REVISION`). Catalog: fp32
   (recommended) and int8 (compact). One directory per entry under
@@ -43,7 +42,7 @@ Three ASR engines behind one seam (`asr::Transcriber`):
   terms written correctly in Latin script, 14 synthesized phrases in 3
   voices: v4 RNN-T fp32 77%, int8 75%, v4 CTC 61% (mixes both alphabets
   inside a word), v3 CTC 7%; whisper large-v3 35-82% depending on whether
-  its prompt lists the terms; Qwen3-ASR 1.7B 29%, 42% with a vocabulary.
+  its prompt lists the terms.
   GigaAM takes no vocabulary or prompt.
 - GigaAM internals (`gigaam.rs`): vendored log-mel preprocessor graph (from
   the onnx-asr wheel, MIT; v4 needs its own, v3's differs) run as-is via
@@ -53,39 +52,16 @@ Three ASR engines behind one seam (`asr::Transcriber`):
   transcript, else "en".
 - Long recordings (GigaAM path only): above 30 s split with Silero VAD
   (`vad.rs`; vendored, MIT) into speech islands, each capped at 30 s, the
-  fragment length of GigaAM's own long-form pipeline. Whisper and Qwen3-ASR
-  take a recording whole.
-- Qwen3-ASR model: Q8_0 GGUF of the 0.6B and 1.7B models from HF
-  `ggml-org/Qwen3-ASR-{0.6B,1.7B}-GGUF`, revisions pinned in code
-  (`models::QWEN_CHOICES`). One directory per entry under
-  `~/.local/share/wtf/models/qwen/` (language model + audio encoder
-  "mmproj").
-- Qwen3-ASR runtime: llama.cpp cannot be linked in next to whisper.cpp
-  (each carries its own ggml), so the model runs in a `llama-server` child
-  process. The app downloads the pinned release's prebuilt Vulkan build
-  (`models::LLAMA_BUILD`, sha256-checked, unpacked with `tar`) into
-  `~/.local/share/wtf/llama/` together with the first model.
-- Qwen3-ASR internals (`qwen.rs`): the server starts on the first
-  dictation — loopback port, per-process API key, one slot, all layers on
-  the chosen GPU or none (`--device none`), explicit `--ctx-size`
-  (`qwen_context`, default 8192; without it llama.cpp starts from the
-  model's 65536 tokens; audio takes ~13 tokens/s) — and stops when the
-  engine is dropped (`unload_model`, model or Qwen setting change); the
-  systemd unit's cgroup covers an app crash. A recording is
-  one chat request with a base64 WAV. The model answers
-  `language <Name><asr_text><transcript>`; a chosen language pre-fills
-  that prefix as the start of the assistant turn.
-- Qwen3-ASR measurements (RX 9070 XT, official GigaAM samples): 11 s of
-  Russian in 0.33 s (0.6B) / 0.57 s (1.7B), 71 s in 1.6 s / 2.7 s, model
-  load ~1 s. On an i7-8565U with UHD 620 the CPU beats the iGPU: 12.5 s of
-  speech end to end incl. load, 0.6B 7.3 s vs 11.0 s, 1.7B 17.9 s vs
-  31.4 s. Digital silence makes it hallucinate (Chinese text); the
-  pipeline's silence guard runs before the engine. An earlier int4 ONNX
-  build on the CPU (`ort`) was 8-13x slower and less accurate on Russian,
-  and was replaced.
+  fragment length of GigaAM's own long-form pipeline. Whisper takes a
+  recording whole.
+- Qwen3-ASR (0.6B / 1.7B) was an engine once and is removed: on the terms
+  test above 1.7B scored 29%, 42% with a vocabulary, whisper covers the other
+  languages, and it needed a downloaded llama.cpp server as a child process
+  (its ggml cannot be linked in next to whisper.cpp's). Settings files that
+  name it load with whisper.
 - All engines stay cached in app state once loaded (no eviction on
   engine switch); `unload_model` drops everything.
-- Prompts: GigaAM and Qwen3-ASR ignore `initial_prompt`; the Prompts tab
+- Prompts: GigaAM ignores `initial_prompt`; the Prompts tab
   carries a static banner saying prompts apply to whisper only.
 - Replacements (`pipeline::apply_replacements`, setting `replacements`): a
   word and the variants engines write for it, swapped in the transcript
@@ -115,12 +91,12 @@ Three ASR engines behind one seam (`asr::Transcriber`):
 
 - First run: picker (tiny ... large-v3-turbo), download to
   `~/.local/share/wtf/models`. Default recommendation: `large-v3-turbo` q5_0.
-- GigaAM and Qwen3-ASR models: separate catalogs,
-  `~/.local/share/wtf/models/gigaam/` and `.../qwen/` (see "Engines").
+- GigaAM models: separate catalog, `~/.local/share/wtf/models/gigaam/` (see
+  "Engines").
 - Manual path override in settings (whisper only).
 - Update check (Settings button): sha256 of each installed model vs the HF
-  tree API (`lfs.oid`) — whisper against `main`, GigaAM and Qwen3-ASR against
-  their pinned revisions; a mismatch means "re-download".
+  tree API (`lfs.oid`) — whisper against `main`, GigaAM against its
+  pinned revision; a mismatch means "re-download".
 
 ## App identity
 

@@ -1,7 +1,6 @@
-//! Transcription seam: whisper (`whisper-rs`), GigaAM (`gigaam`) and
-//! Qwen3-ASR (`qwen`), three engines behind one enum. The pipeline routes by
-//! the engine setting (see pipeline.rs); engines are cached in app state
-//! once loaded.
+//! Transcription seam: whisper (`whisper-rs`) and GigaAM (`gigaam`), two
+//! engines behind one enum. The pipeline routes by the engine setting (see
+//! pipeline.rs); engines are cached in app state once loaded.
 
 /// A GPU visible to the ASR backend. `index` is the backend's device ordinal
 /// that whisper's `gpu_device` setting expects (Vulkan physical-device order
@@ -120,7 +119,6 @@ pub enum Transcriber {
 	#[cfg(feature = "asr")]
 	Whisper(WhisperTranscriber),
 	GigaAm(crate::gigaam::GigaAm),
-	Qwen(crate::qwen::Qwen),
 }
 
 impl Transcriber {
@@ -136,8 +134,7 @@ impl Transcriber {
 
 	/// `samples`: 16 kHz mono f32. `language`: language code, "auto", or
 	/// None. `initial_prompt`: whisper-only decoder conditioning text
-	/// (ignored by GigaAM and Qwen3-ASR). Returns the
-	/// transcript and the effective language code (forced or detected).
+	/// (ignored by GigaAM). Returns the transcript and the effective language code (forced or detected).
 	pub fn transcribe(
 		&mut self,
 		samples: &[f32],
@@ -149,13 +146,6 @@ impl Transcriber {
 			Self::Whisper(whisper) => whisper.transcribe(samples, language, initial_prompt),
 			// No language hint: the model tells Russian and English apart itself.
 			Self::GigaAm(gigaam) => gigaam.transcribe(samples),
-			Self::Qwen(qwen) => qwen.transcribe(
-				samples,
-				match language {
-					None | Some("auto") => None,
-					some => some,
-				},
-			),
 		}
 	}
 }

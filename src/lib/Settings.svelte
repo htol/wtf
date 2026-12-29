@@ -18,10 +18,6 @@
 		model_path: string | null;
 		model_id: string | null;
 		gigaam_model_id: string | null;
-		qwen_model_id: string | null;
-		qwen_use_gpu: boolean;
-		qwen_gpu_device: string | null;
-		qwen_context: number;
 		silence_peak: number;
 		overlay_x: number;
 		overlay_y: number;
@@ -49,13 +45,7 @@
 		pci_bus_id: string;
 	}
 
-	// A device of the llama.cpp runtime (Qwen3-ASR), in its own naming.
-	interface QwenDevice {
-		id: string;
-		name: string;
-	}
-
-	// A catalog card of the GigaAM or Qwen3-ASR engine.
+	// A catalog card of the GigaAM engine.
 	interface CardModelInfo {
 		id: string;
 		file: string;
@@ -79,15 +69,11 @@
 		up_to_date: boolean;
 	}
 
-	type Engine = 'whisper' | 'gigaam' | 'qwen';
-	// Engines with a card catalog; the value doubles as the infix of their
-	// tauri commands and settings field.
-	type CardEngine = 'gigaam' | 'qwen';
+	type Engine = 'whisper' | 'gigaam';
 
 	const ENGINES: Array<{ value: Engine; label: string }> = [
 		{ value: 'whisper', label: 'Whisper' },
-		{ value: 'gigaam', label: 'GigaAM' },
-		{ value: 'qwen', label: 'Qwen3-ASR' }
+		{ value: 'gigaam', label: 'GigaAM' }
 	];
 
 	const LANGUAGES: Array<{ value: string; label: string }> = [
@@ -96,14 +82,13 @@
 		{ value: 'ru', label: 'RU' }
 	];
 
-	type SubTab = 'general' | 'replacements' | 'whisper' | 'gigaam' | 'qwen' | 'shortcuts';
+	type SubTab = 'general' | 'replacements' | 'whisper' | 'gigaam' | 'shortcuts';
 
 	let subTab = $state<SubTab>('general');
 	let settings = $state<Settings | null>(null);
 	let models = $state<ModelInfo[]>([]);
-	let cardModels = $state<Record<CardEngine, CardModelInfo[]>>({ gigaam: [], qwen: [] });
+	let gigaamModels = $state<CardModelInfo[]>([]);
 	let gpus = $state<GpuDevice[]>([]);
-	let qwenDevices = $state<QwenDevice[]>([]);
 	let inputDevices = $state<string[]>([]);
 	let progress = $state<Record<string, DownloadProgress>>({});
 	// Snapshot of the persisted values this tab owns; divergence from the
@@ -128,10 +113,6 @@
 			settings.model_path,
 			settings.model_id,
 			settings.gigaam_model_id,
-			settings.qwen_model_id,
-			settings.qwen_use_gpu,
-			settings.qwen_gpu_device,
-			settings.qwen_context,
 			settings.silence_peak,
 			settings.start_hidden,
 			settings.preload_model,
@@ -159,11 +140,8 @@
 			manualPath: settings?.model_path ?? null,
 			modelId: settings?.model_id ?? null
 		});
-		cardModels.gigaam = await invoke<CardModelInfo[]>('list_gigaam_models', {
+		gigaamModels = await invoke<CardModelInfo[]>('list_gigaam_models', {
 			gigaamModelId: settings?.gigaam_model_id ?? null
-		});
-		cardModels.qwen = await invoke<CardModelInfo[]>('list_qwen_models', {
-			qwenModelId: settings?.qwen_model_id ?? null
 		});
 	}
 
@@ -182,10 +160,6 @@
 		current.model_path = settings.model_path;
 		current.model_id = settings.model_id;
 		current.gigaam_model_id = settings.gigaam_model_id;
-		current.qwen_model_id = settings.qwen_model_id;
-		current.qwen_use_gpu = settings.qwen_use_gpu;
-		current.qwen_gpu_device = settings.qwen_gpu_device;
-		current.qwen_context = settings.qwen_context;
 		current.silence_peak = settings.silence_peak;
 		current.start_hidden = settings.start_hidden;
 		current.preload_model = settings.preload_model;
@@ -209,12 +183,6 @@
 	async function pickGpu(index: number) {
 		if (!settings) return;
 		settings.gpu_device = index;
-		await persistOwn();
-	}
-
-	async function pickQwenDevice(id: string | null) {
-		if (!settings) return;
-		settings.qwen_gpu_device = id;
 		await persistOwn();
 	}
 
@@ -242,35 +210,33 @@
 		return progress[id] && !progress[id].done ? progress[id] : null;
 	}
 
-	async function downloadCard(engine: CardEngine, id: string) {
+	async function downloadCard(id: string) {
 		progress[id] = { id, downloaded: 0, total: null, done: false };
 		try {
-			await invoke(`download_${engine}_model`, { modelId: id });
+			await invoke('download_gigaam_model', { modelId: id });
 			delete updates[id];
 		} catch (e) {
 			alert(`Download failed: ${e}`);
 		}
 		delete progress[id];
 		await refreshModels();
-		// The first Qwen3-ASR download installs the runtime that lists them.
-		if (engine === 'qwen') qwenDevices = await invoke<QwenDevice[]>('list_qwen_devices');
 	}
 
-	async function removeCard(engine: CardEngine, id: string) {
-		const model = cardModels[engine].find((m) => m.id === id);
+	async function removeCard(id: string) {
+		const model = gigaamModels.find((m) => m.id === id);
 		if (!model || !confirm(`Delete ${model.id} from disk?`)) return;
-		await invoke(`delete_${engine}_model`, { modelId: id });
+		await invoke('delete_gigaam_model', { modelId: id });
 		// The deleted card may have been the pinned pick.
-		if (settings?.[`${engine}_model_id`] === id) {
-			settings[`${engine}_model_id`] = null;
+		if (settings?.gigaam_model_id === id) {
+			settings.gigaam_model_id = null;
 			await persistOwn();
 		}
 		await refreshModels();
 	}
 
-	async function pickCard(engine: CardEngine, id: string | null) {
+	async function pickCard(id: string | null) {
 		if (!settings) return;
-		settings[`${engine}_model_id`] = id;
+		settings.gigaam_model_id = id;
 		await persistOwn();
 		await refreshModels();
 	}
@@ -281,7 +247,7 @@
 
 	// One run covers all engines (the catalogs are fetched and hashed
 	// together). The single button lives on the General sub-tab; verdicts
-	// surface in its report row and as badges on GigaAM/Qwen3-ASR cards.
+	// surface in its report row and as badges on GigaAM cards.
 	async function checkUpdates() {
 		if (checking) return;
 		checking = true;
@@ -338,7 +304,6 @@
 			refreshModels();
 		});
 		invoke<GpuDevice[]>('list_gpu_devices').then((devices) => (gpus = devices));
-		invoke<QwenDevice[]>('list_qwen_devices').then((devices) => (qwenDevices = devices));
 		invoke<string[]>('list_input_devices').then((devices) => (inputDevices = devices));
 		const unlisten = listen<DownloadProgress>('model-download', (event) => {
 			progress[event.payload.id] = event.payload;
@@ -350,28 +315,28 @@
 	});
 </script>
 
-{#snippet modelCards(engine: CardEngine)}
+{#snippet gigaamCards()}
 	<div class="cards">
 		<div
 			class="card"
-			class:active={settings?.[`${engine}_model_id`] === null && cardModels[engine].some((m) => m.installed)}
+			class:active={settings?.gigaam_model_id === null && gigaamModels.some((m) => m.installed)}
 			role="button"
 			tabindex="0"
-			onclick={() => pickCard(engine, null)}
-			onkeydown={(e) => e.key === 'Enter' && pickCard(engine, null)}
+			onclick={() => pickCard(null)}
+			onkeydown={(e) => e.key === 'Enter' && pickCard(null)}
 		>
 			<span class="name">Auto</span>
 			<span class="desc">the most recent download is used</span>
 		</div>
-		{#each cardModels[engine] as model (model.id)}
+		{#each gigaamModels as model (model.id)}
 			{@const p = cardProgress(model.id)}
 			<div
 				class="card"
 				class:active={model.active}
 				role="button"
 				tabindex="0"
-				onclick={() => pickCard(engine, model.id)}
-				onkeydown={(e) => e.key === 'Enter' && pickCard(engine, model.id)}
+				onclick={() => pickCard(model.id)}
+				onkeydown={(e) => e.key === 'Enter' && pickCard(model.id)}
 			>
 				<div class="head">
 					<span class="name">{model.id}</span>
@@ -402,7 +367,7 @@
 							type="button"
 							class="icon"
 							title="Re-download"
-							onclick={() => downloadCard(engine, model.id)}
+							onclick={() => downloadCard(model.id)}
 						>
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
 						</button>
@@ -410,7 +375,7 @@
 							type="button"
 							class="icon danger"
 							title="Delete from disk"
-							onclick={() => removeCard(engine, model.id)}
+							onclick={() => removeCard(model.id)}
 						>
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="10" y1="11" x2="10" y2="17" /><line x1="14" y1="11" x2="14" y2="17" /></svg>
 						</button>
@@ -421,7 +386,7 @@
 							type="button"
 							class="icon"
 							title="Download"
-							onclick={() => downloadCard(engine, model.id)}
+							onclick={() => downloadCard(model.id)}
 						>
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
 						</button>
@@ -450,9 +415,6 @@
 			</button>
 			<button type="button" class:active={subTab === 'gigaam'} onclick={() => (subTab = 'gigaam')}>
 				GigaAM
-			</button>
-			<button type="button" class:active={subTab === 'qwen'} onclick={() => (subTab = 'qwen')}>
-				Qwen3-ASR
 			</button>
 			<button
 				type="button"
@@ -538,7 +500,7 @@
 						<button type="button" disabled={checking} onclick={() => checkUpdates()}>
 							{checking ? 'Checking…' : 'Check for updates'}
 						</button>
-						{#each [...models, ...cardModels.gigaam, ...cardModels.qwen].filter((m) => m.installed && updates[m.id] !== undefined) as m (m.id)}
+						{#each [...models, ...gigaamModels].filter((m) => m.installed && updates[m.id] !== undefined) as m (m.id)}
 							<span class={updates[m.id] ? 'ok' : 'stale'}>
 								{m.id}: {updates[m.id] ? 'up to date' : 'update available'}
 							</span>
@@ -676,51 +638,7 @@
 						out in Latin script. CPU-only; the language setting is ignored.
 						Without a downloaded model the GigaAM engine falls back to Whisper.
 					</p>
-					{@render modelCards('gigaam')}
-				</section>
-			{:else if subTab === 'qwen'}
-				<section>
-					<p class="hint">
-						Multilingual with language detection; runs via llama.cpp (Vulkan),
-						downloaded with the first model. Prompts are not supported.
-					</p>
-				</section>
-
-				<section>
-					<h2>Inference</h2>
-					<label>
-						<input type="checkbox" bind:checked={settings.qwen_use_gpu} />
-						Run inference on GPU
-					</label>
-					{#if qwenDevices.length > 0}
-						<label>
-							GPU device
-							<select
-								value={settings.qwen_gpu_device ?? ''}
-								disabled={!settings.qwen_use_gpu}
-								onchange={(e) => pickQwenDevice(e.currentTarget.value || null)}
-							>
-								<option value="">Default</option>
-								{#each qwenDevices as device (device.id)}
-									<option value={device.id}>{device.id} — {device.name}</option>
-								{/each}
-							</select>
-						</label>
-					{/if}
-					<label>
-						Context size (tokens)
-						<input type="number" min="1024" step="1024" bind:value={settings.qwen_context} />
-					</label>
-					<p class="hint">
-						Limits the recording length (~13 tokens per second of audio plus the
-						transcript) and sizes the KV cache (~110 KB per token). On an integrated
-						GPU the CPU is often faster.
-					</p>
-				</section>
-
-				<section>
-					<h2>Model</h2>
-					{@render modelCards('qwen')}
+					{@render gigaamCards()}
 				</section>
 			{:else if settings.record_shortcut !== undefined}
 				<section>

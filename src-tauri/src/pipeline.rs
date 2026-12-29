@@ -3,8 +3,7 @@
 //!
 //! Engine routing (DESIGN.md, "Engines") follows the `engine` setting.
 //! GigaAM knows Russian and English and ignores the language; without its model it
-//! falls back to whisper with a one-time download suggestion. Qwen3-ASR
-//! without a model fails like whisper does (settings window opens).
+//! falls back to whisper with a one-time download suggestion.
 //!
 //! `Dictation` is app-managed state. Engines are created lazily on the first
 //! transcription and cached, each slot keyed by model path (loading is
@@ -24,8 +23,6 @@ pub struct Dictation {
 	whisper: Mutex<Option<(PathBuf, asr::Transcriber)>>,
 	/// GigaAM slot: Transcriber::GigaAm, keyed by model dir.
 	gigaam: Mutex<Option<(PathBuf, asr::Transcriber)>>,
-	/// Qwen3-ASR slot: Transcriber::Qwen, keyed by model dir.
-	qwen: Mutex<Option<(PathBuf, asr::Transcriber)>>,
 	/// Guard for the one-time-per-session GigaAM download suggestion.
 	gigaam_suggested: AtomicBool,
 }
@@ -36,7 +33,6 @@ impl Dictation {
 			recorder: Mutex::new(None),
 			whisper: Mutex::new(None),
 			gigaam: Mutex::new(None),
-			qwen: Mutex::new(None),
 			gigaam_suggested: AtomicBool::new(false),
 		}
 	}
@@ -347,11 +343,6 @@ fn transcribe_and_paste(app: &tauri::AppHandle, samples: &[f32]) -> Result<(), S
 				}
 			}
 		}
-		settings::Engine::Qwen => {
-			let model = models::resolve_qwen(settings.qwen_model_id.as_deref())
-				.ok_or_else(|| no_model(app, "no Qwen3-ASR model available: download one in settings"))?;
-			transcribe_qwen_cached(app, &model, samples, language)?
-		}
 		settings::Engine::Whisper => {
 			let model = require_whisper_model(app)?;
 			transcribe_whisper_cached(app, &model, samples, language, prompt)?
@@ -424,19 +415,14 @@ fn matches_word(text: &[char], at: usize, heard: &[char]) -> bool {
 /// picker instead of failing silently (first run).
 fn require_whisper_model(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 	let settings = settings::load();
-	models::resolve(settings.model_path.as_deref(), settings.model_id.as_deref())
-		.ok_or_else(|| no_model(app, "no model available: download one in settings"))
-}
-
-/// Surfaces the settings window for a missing model and returns `message`
-/// as the pipeline error.
-fn no_model(app: &tauri::AppHandle, message: &str) -> String {
-	if let Some(window) = app.get_webview_window("main") {
-		let _ = window.show();
-		let _ = window.set_focus();
-	}
-	let _ = app.emit("no-model", ());
-	message.to_string()
+	models::resolve(settings.model_path.as_deref(), settings.model_id.as_deref()).ok_or_else(|| {
+		if let Some(window) = app.get_webview_window("main") {
+			let _ = window.show();
+			let _ = window.set_focus();
+		}
+		let _ = app.emit("no-model", ());
+		"no model available: download one in settings".to_string()
+	})
 }
 
 const GIGAAM_SUGGESTION: &str =
@@ -473,18 +459,8 @@ pub fn unload_transcriber(app: &tauri::AppHandle) {
 	let state = app.state::<Dictation>();
 	let whisper = state.whisper.lock().unwrap().take().is_some();
 	let gigaam = state.gigaam.lock().unwrap().take().is_some();
-	let qwen = state.qwen.lock().unwrap().take().is_some();
-	if whisper || gigaam || qwen {
+	if whisper || gigaam {
 		eprintln!("models unloaded");
-	}
-}
-
-/// Drops only the cached Qwen3-ASR engine (its model files changed or were
-/// deleted).
-pub fn unload_qwen(app: &tauri::AppHandle) {
-	let state = app.state::<Dictation>();
-	if state.qwen.lock().unwrap().take().is_some() {
-		eprintln!("qwen model unloaded");
 	}
 }
 
@@ -536,26 +512,6 @@ fn load_gigaam(slot: &mut Slot, model: &std::path::Path) -> Result<(), String> {
 	Ok(())
 }
 
-/// Starts the Qwen3-ASR server for `model` in `slot` unless it already runs
-/// that model.
-fn load_qwen(slot: &mut Slot, model: &std::path::Path) -> Result<(), String> {
-	if slot.as_ref().is_some_and(|(path, _)| path == model) {
-		return Ok(());
-	}
-	let settings = settings::load();
-	eprintln!("loading qwen model {}...", model.display());
-	*slot = Some((
-		model.to_path_buf(),
-		asr::Transcriber::Qwen(crate::qwen::Qwen::new(
-			model,
-			settings.qwen_use_gpu,
-			settings.qwen_gpu_device.as_deref(),
-			settings.qwen_context,
-		)?),
-	));
-	Ok(())
-}
-
 /// Loads the engine a dictation would use right now (same routing as
 /// `transcribe_and_paste`), so the first dictation does not wait for it.
 /// A missing model is left for the first dictation to report.
@@ -569,11 +525,6 @@ pub fn preload(app: &tauri::AppHandle) -> Result<(), String> {
 				load_gigaam(&mut state.gigaam.lock().unwrap(), &model)?;
 			} else if let Some(model) = whisper() {
 				load_whisper(&mut state.whisper.lock().unwrap(), &model)?;
-			}
-		}
-		settings::Engine::Qwen => {
-			if let Some(model) = models::resolve_qwen(settings.qwen_model_id.as_deref()) {
-				load_qwen(&mut state.qwen.lock().unwrap(), &model)?;
 			}
 		}
 		settings::Engine::Whisper => {
@@ -615,22 +566,6 @@ fn transcribe_gigaam_cached(
 		.expect("transcriber was just stored")
 		.1
 		.transcribe(samples, None, None)
-}
-
-fn transcribe_qwen_cached(
-	app: &tauri::AppHandle,
-	model: &std::path::Path,
-	samples: &[f32],
-	language: Option<&str>,
-) -> Result<(String, String), String> {
-	let state = app.state::<Dictation>();
-	let mut cached = state.qwen.lock().unwrap();
-	load_qwen(&mut cached, model)?;
-	cached
-		.as_mut()
-		.expect("transcriber was just stored")
-		.1
-		.transcribe(samples, language, None)
 }
 
 #[cfg(test)]

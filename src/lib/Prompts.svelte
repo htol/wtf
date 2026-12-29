@@ -88,8 +88,8 @@
 
 <div class="wrap">
 	<p class="banner">
-		Prompts apply to the Whisper engine only; GigaAM and Qwen3-ASR do not
-		support prompts.
+		Prompts apply to the Whisper engine only; GigaAM does not support
+		prompts.
 	</p>
 	<div class="prompts">
 		<div class="list">

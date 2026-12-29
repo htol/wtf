@@ -3,9 +3,8 @@
 //!
 //! Default recommendation: ggml-large-v3-turbo q5_0 from
 //! https://huggingface.co/ggerganov/whisper.cpp
-//! (multilingual models, see DESIGN.md "Models"). The GigaAM and Qwen3-ASR
-//! engines have their own catalogs and storage subdirs (DESIGN.md,
-//! "Engines").
+//! (multilingual models, see DESIGN.md "Models"). The GigaAM engine
+//! has its own catalog and storage subdir (DESIGN.md, "Engines").
 
 use std::path::PathBuf;
 
@@ -349,17 +348,6 @@ pub async fn download_gigaam_model(app: tauri::AppHandle, model_id: String) -> R
 	Ok(())
 }
 
-/// Small file download without progress events (llama.cpp archive).
-async fn download_file(url: &str, dest: &std::path::Path) -> Result<(), String> {
-	let response = reqwest::get(url)
-		.await
-		.map_err(|e| format!("download request failed: {e}"))?
-		.error_for_status()
-		.map_err(|e| format!("huggingface returned an error: {e}"))?;
-	let bytes = response.bytes().await.map_err(|e| format!("download interrupted: {e}"))?;
-	tokio::fs::write(dest, &bytes).await.map_err(|e| format!("write failed: {e}"))
-}
-
 /// Removes a downloaded GigaAM model dir and drops the cached engine so
 /// deleted weights leave memory. Managed dirs only: names come from
 /// GIGAAM_CHOICES.
@@ -375,220 +363,6 @@ pub fn delete_gigaam_model(app: tauri::AppHandle, model_id: String) -> Result<()
 	}
 	crate::pipeline::unload_gigaam(&app);
 	Ok(())
-}
-
-// --- Qwen3-ASR (multilingual engine; see DESIGN.md "Engines") ---
-
-/// A Qwen3-ASR catalog entry: one HF GGUF repo at a pinned revision, stored
-/// in its own subdir (named by `id`) of `qwen_dir()`.
-pub struct QwenChoice {
-	pub id: &'static str,
-	/// `{owner}/{repo}` on huggingface.
-	repo: &'static str,
-	revision: &'static str,
-	/// The language model and its audio encoder ("mmproj" in llama.cpp).
-	model: &'static str,
-	mmproj: &'static str,
-	/// One-line UI description.
-	pub note: &'static str,
-	/// Download size of both files on huggingface (shown before install,
-	/// and the progress total).
-	pub approx_bytes: u64,
-}
-
-impl QwenChoice {
-	fn files(&self) -> [&'static str; 2] {
-		[self.mmproj, self.model]
-	}
-
-	fn installed(&self) -> bool {
-		let dir = qwen_dir().join(self.id);
-		self.files().iter().all(|file| dir.join(file).is_file())
-	}
-}
-
-pub const QWEN_CHOICES: &[QwenChoice] = &[
-	QwenChoice {
-		id: "qwen3-asr-0.6b",
-		repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
-		revision: "928ab958557df9aa2ef1c93e0e83c7ad0933fae2",
-		model: "Qwen3-ASR-0.6B-Q8_0.gguf",
-		mmproj: "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
-		note: "0.6B Q8 — faster",
-		approx_bytes: 1_019_141_728,
-	},
-	QwenChoice {
-		id: "qwen3-asr-1.7b",
-		repo: "ggml-org/Qwen3-ASR-1.7B-GGUF",
-		revision: "36a678687ba7d07a74ca70ccb0e36902e005fb80",
-		model: "Qwen3-ASR-1.7B-Q8_0.gguf",
-		mmproj: "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf",
-		note: "1.7B Q8 — more accurate",
-		approx_bytes: 2_520_744_288,
-	},
-];
-
-/// Qwen3-ASR models live in their own subdir of the models dir.
-pub fn qwen_dir() -> PathBuf {
-	app_id::models_dir().join("qwen")
-}
-
-/// Resolves the Qwen3-ASR model dir: the chosen id when installed, else the
-/// most recently downloaded entry, else None (engine not available).
-pub fn resolve_qwen(model_id: Option<&str>) -> Option<PathBuf> {
-	QWEN_CHOICES
-		.iter()
-		.filter(|c| Some(c.id) == model_id)
-		.find(|c| c.installed())
-		.or_else(|| {
-			QWEN_CHOICES.iter().filter(|c| c.installed()).max_by_key(|c| {
-				let model = qwen_dir().join(c.id).join(c.model);
-				model.metadata().ok().and_then(|m| m.modified().ok())
-			})
-		})
-		.map(|c| qwen_dir().join(c.id))
-}
-
-/// The (model, mmproj) files of the catalog entry stored in `dir`.
-pub fn qwen_files(dir: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
-	let choice = QWEN_CHOICES.iter().find(|c| dir.file_name().is_some_and(|name| name == c.id))?;
-	Some((dir.join(choice.model), dir.join(choice.mmproj)))
-}
-
-#[tauri::command]
-pub fn list_qwen_models(qwen_model_id: Option<String>) -> Vec<GigaamModelInfo> {
-	let active = resolve_qwen(qwen_model_id.as_deref());
-	QWEN_CHOICES
-		.iter()
-		.map(|choice| {
-			let dir = qwen_dir().join(choice.id);
-			let installed = choice.installed();
-			let size_bytes = installed.then(|| {
-				choice
-					.files()
-					.iter()
-					.filter_map(|file| std::fs::metadata(dir.join(file)).ok())
-					.map(|m| m.len())
-					.sum()
-			});
-			GigaamModelInfo {
-				id: choice.id,
-				file: choice.id,
-				note: choice.note,
-				installed,
-				size_bytes,
-				approx_bytes: choice.approx_bytes,
-				active: active.as_deref() == Some(dir.as_path()),
-			}
-		})
-		.collect()
-}
-
-#[tauri::command]
-pub async fn download_qwen_model(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
-	let choice = QWEN_CHOICES
-		.iter()
-		.find(|c| c.id == model_id)
-		.ok_or_else(|| format!("unknown qwen model: {model_id}"))?;
-	let dir = qwen_dir().join(choice.id);
-	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-	// A re-download replaces files under the running server: stop it.
-	crate::pipeline::unload_qwen(&app);
-	// The engine's runtime is small next to any model: fetch silently when
-	// missing.
-	ensure_llama_runtime().await?;
-	let mut offset = 0;
-	for (i, file) in choice.files().iter().enumerate() {
-		let url = format!("https://huggingface.co/{}/resolve/{}/{file}", choice.repo, choice.revision);
-		let last = i + 1 == choice.files().len();
-		offset +=
-			download_span(&app, choice.id, &url, &dir, file, offset, Some(choice.approx_bytes), last)
-				.await?;
-	}
-	Ok(())
-}
-
-/// Removes a downloaded Qwen3-ASR model dir and drops the cached engine so
-/// its server exits. Managed dirs only: names come from QWEN_CHOICES.
-#[tauri::command]
-pub fn delete_qwen_model(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
-	let choice = QWEN_CHOICES
-		.iter()
-		.find(|c| c.id == model_id)
-		.ok_or_else(|| format!("unknown qwen model: {model_id}"))?;
-	let dir = qwen_dir().join(choice.id);
-	if dir.is_dir() {
-		std::fs::remove_dir_all(&dir).map_err(|e| format!("cannot delete {}: {e}", dir.display()))?;
-	}
-	crate::pipeline::unload_qwen(&app);
-	Ok(())
-}
-
-// --- llama.cpp runtime (runs Qwen3-ASR; see DESIGN.md "Engines") ---
-
-/// Pinned llama.cpp release: its prebuilt GPU build (Vulkan on Linux, Metal
-/// on macOS) is unpacked under the data dir and run as `llama-server` (see
-/// qwen.rs).
-const LLAMA_BUILD: &str = "b11381";
-
-/// That release's archive for this platform: the `bin-{name}` part of the
-/// asset name and the sha256 of the archive.
-#[cfg(target_os = "linux")]
-const LLAMA_ARCHIVE: (&str, &str) = (
-	"ubuntu-vulkan-x64",
-	"6f93bf4138e9ad6a380ff605be1fd5108a66ec1977218eb74613f90634e18c64",
-);
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const LLAMA_ARCHIVE: (&str, &str) = (
-	"macos-arm64",
-	"ea92f83904a1a1d76752581acbb87c7099ae1a3ac37cc6a634b1648d707dc341",
-);
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-const LLAMA_ARCHIVE: (&str, &str) = (
-	"macos-x64",
-	"d993694972f639b1cfb18633cab66f775d055f15af370f352555c2f1f686e2e9",
-);
-
-fn llama_dir() -> PathBuf {
-	app_id::data_dir().join("llama")
-}
-
-/// The installed `llama-server` of the pinned build, if any.
-pub fn llama_server() -> Option<PathBuf> {
-	let path = llama_dir().join(format!("llama-{LLAMA_BUILD}")).join("llama-server");
-	path.is_file().then_some(path)
-}
-
-/// Downloads and unpacks the pinned llama.cpp build unless it is already
-/// installed. The archive holds one `llama-{build}` directory.
-pub async fn ensure_llama_runtime() -> Result<PathBuf, String> {
-	if let Some(path) = llama_server() {
-		return Ok(path);
-	}
-	let dir = llama_dir();
-	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-	let archive = dir.join(format!("llama-{LLAMA_BUILD}.tar.gz"));
-	let (name, sha256) = LLAMA_ARCHIVE;
-	let url = format!(
-		"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_BUILD}/llama-{LLAMA_BUILD}-bin-{name}.tar.gz"
-	);
-	download_file(&url, &archive).await?;
-	let unpacked = sha256_file(&archive).and_then(|hash| {
-		if hash != sha256 {
-			return Err(format!("llama.cpp archive has an unexpected sha256: {hash}"));
-		}
-		let status = std::process::Command::new("tar")
-			.arg("-xzf")
-			.arg(&archive)
-			.arg("-C")
-			.arg(&dir)
-			.status()
-			.map_err(|e| format!("tar: {e}"))?;
-		status.success().then_some(()).ok_or_else(|| format!("tar failed: {status}"))
-	});
-	let _ = std::fs::remove_file(&archive);
-	unpacked?;
-	llama_server().ok_or_else(|| "llama.cpp archive holds no llama-server".to_string())
 }
 
 /// Removes a downloaded model file (and its stale partial download, if any)
@@ -701,9 +475,9 @@ pub struct UpdateStatus {
 
 /// Compares every installed catalog model with huggingface: the tree API
 /// supplies the upstream sha256 (`lfs.oid`), the local file is hashed with
-/// sha256. Whisper is checked against `main`, GigaAM and Qwen3-ASR against
-/// their pinned revisions. Hashing multi-GB files takes seconds, so it runs
-/// on a blocking thread.
+/// sha256. Whisper is checked against `main`, GigaAM against its
+/// pinned revision. Hashing multi-GB files takes seconds, so it runs on a
+/// blocking thread.
 #[tauri::command]
 pub async fn check_model_updates() -> Result<Vec<UpdateStatus>, String> {
 	let whisper = fetch_upstream_hashes(HF_TREE).await?;
@@ -718,9 +492,9 @@ pub async fn check_model_updates() -> Result<Vec<UpdateStatus>, String> {
 			jobs.push((id, file, path, whisper.get(file).cloned()));
 		}
 	}
-	// One job per file of an installed GigaAM or Qwen3-ASR entry, all under
-	// the entry's id; their verdicts are merged below. The GigaAM vocab is
-	// not an LFS file, so upstream lists no hash for it.
+	// One job per file of an installed GigaAM entry, all under the entry's
+	// id; their verdicts are merged below. The vocab is not an LFS file, so
+	// upstream lists no hash for it.
 	for choice in GIGAAM_CHOICES {
 		if !choice.installed() {
 			continue;
@@ -728,20 +502,6 @@ pub async fn check_model_updates() -> Result<Vec<UpdateStatus>, String> {
 		let dir = gigaam_dir().join(choice.id);
 		for file in [choice.encoder, choice.decoder, choice.joint] {
 			jobs.push((choice.id, choice.id, dir.join(file), gigaam.get(file).cloned()));
-		}
-	}
-	for choice in QWEN_CHOICES {
-		let dir = qwen_dir().join(choice.id);
-		if !choice.installed() {
-			continue;
-		}
-		let tree = format!(
-			"https://huggingface.co/api/models/{}/tree/{}",
-			choice.repo, choice.revision
-		);
-		let upstream = fetch_upstream_hashes(&tree).await?;
-		for file in choice.files() {
-			jobs.push((choice.id, choice.id, dir.join(file), upstream.get(file).cloned()));
 		}
 	}
 	tauri::async_runtime::spawn_blocking(move || {
